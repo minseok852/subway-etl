@@ -27,8 +27,9 @@ from pathlib import Path
 import pandas as pd
 
 from etl.geo import haversine
-from etl.manual_edges import (BRANCH_WAIT, DROP_EDGES, MANUAL_EDGES, MANUAL_TRANSFERS,
-                              MISSING_SECTIONS, SHARED_TRACK)
+from etl.manual_edges import (BRANCH_WAIT, DROP_EDGES, GTX_A, MANUAL_EDGES,
+                              MANUAL_TRANSFERS, MISSING_SECTIONS, SHARED_TRACK,
+                              SPLIT_LINES)
 from etl.normalize import norm_station
 from etl.step3_nodes import line_key
 
@@ -43,6 +44,7 @@ TIER1_LINES = set("123456789")
 SPEED_KMH = {
     "경의·중앙선": 50, "경춘선": 50, "수인분당선": 50, "경강선": 50, "서해선": 50,
     "신분당선": 55, "인천국제공항선": 55,
+    "GTX-A": 100,
     "수도권 경량도시철도 신림선": 30,
     "수도권 경량도시철도 에버라인": 30,
     "수도권 경량도시철도 우이신설선": 30,
@@ -56,11 +58,13 @@ HEADWAY_MIN = {
     "2": 3, "5": 4, "7": 4,
     "경의·중앙선": 15, "경춘선": 20, "수인분당선": 8,
     "신분당선": 6, "인천국제공항선": 10, "서해선": 12, "경강선": 12,
+    "GTX-A": 15,
 }
 DEFAULT_HEADWAY_MIN = 5
 
 TRANSFER_PENALTY_SEC = 180   # 심리적 페널티. "40분 무환승 > 35분 2환승" 선호를 반영
 DEFAULT_WALK_SEC = 120       # 환승 도보시간 실측이 없을 때
+WALK_SPEED_MS = 1.2          # 환승역거리 CSV가 쓰는 보행속도. 실측 137쌍에서 역산해도 1.20
 MIN_FIT_KM = 1.0             # 굴곡계수 피팅에 쓸 최소 직선거리
 
 # 환승은 '역명이 같은 노드 쌍'으로 만드는데, 이름만 같고 실제로는 딴 곳인 역이 있다.
@@ -196,7 +200,8 @@ def line_components(nodes, edges, key_of):
                         comp.add(v)
                         stack.append(v)
             comps.append(comp)
-        if len(comps) > 1:
+        expected = SPLIT_LINES.get(line, (1, ""))[0]
+        if len(comps) != expected:
             split[line] = sorted(comps, key=len, reverse=True)
     return split
 
@@ -222,6 +227,23 @@ def main():
     def wait_sec(lk):
         """그 노선 열차를 기다리는 시간 = 배차간격의 절반."""
         return HEADWAY_MIN.get(lk, DEFAULT_HEADWAY_MIN) * 60 / 2
+
+    def walk_sec(measured, km):
+        """환승 도보시간. 실측이 있으면 실측, 없으면 기본값과 좌표 추정 중 큰 쪽.
+
+        환승역거리 CSV는 서울교통공사 관할(1~8호선 위주)만 담고 있어서,
+        코레일·공항철도·민자 노선 환승 40%가 실측 없이 기본값 120초를 쓴다.
+        그런데 그중 15쌍은 좌표상 150m 넘게 떨어져 있다 — 120초로는 걸어갈 수 없는 거리다
+        (신촌 2호선↔경의중앙선 701m, 서울역 경의중앙↔공항철도 435m …).
+
+        좌표거리로 도보시간을 '예측'하지는 않는다. 실측 137쌍과 대조해 보면
+        상관계수가 0.66이고 비율이 0.11~3.87배로 흩어져서 개별 예측에는 못 쓴다.
+        대신 **하한으로만** 쓴다. 짧은 구간은 기존 기본값을 그대로 두고,
+        확실히 먼 구간만 올린다. 오차가 '실제보다 길게' 나오는 안전한 방향이다.
+        """
+        if measured is not None:
+            return measured
+        return max(DEFAULT_WALK_SEC, km * 1000 / WALK_SPEED_MS)
 
     # 1) Tier 1 — 시각표 실측
     t1 = pd.read_csv(OUT / "tier1_edges.csv", dtype={"from_node_id": str, "to_node_id": str})
@@ -271,6 +293,18 @@ def main():
     print(f"누락 구간 복원          : {n_missing}간선 "
           f"({len(MISSING_SECTIONS)}개 구간, {sum(len(e['stations']) for e in MISSING_SECTIONS)}역)")
 
+    # 5-2) GTX-A — 표준데이터에 없어서 manual_edges의 정의로 직접 깐다.
+    #      서울역~수서는 삼성역 미개통이라 잇지 않는다. segments가 두 덩어리인 이유다.
+    gtx_lk = GTX_A["line_key"]
+    n_gtx = 0
+    for seg in GTX_A["segments"]:
+        for s1, s2 in zip(seg, seg[1:]):
+            km = haversine(*coord_of[(s1, gtx_lk)], *coord_of[(s2, gtx_lk)]) * detour
+            put((s1, gtx_lk), (s2, gtx_lk),
+                km / GTX_A["speed_kmh"] * 3600, "RIDE", "GTX")
+            n_gtx += 1
+    print(f"GTX-A 간선              : {n_gtx}개 ({len(GTX_A['segments'])}개 구간 분리 운행)")
+
     # 6) 선로 공유 구간
     # 이동시간은 같은 선로를 쓰는 노선의 시각표 실측을 그대로 빌린다. 추정보다 정확하다.
     same_platform = set()
@@ -310,9 +344,14 @@ def main():
             continue
         w = walk.get((nm, a, b))
         n_measured += w is not None
-        put((nm, a), (nm, b),
-            (w if w is not None else DEFAULT_WALK_SEC) + wait_sec(b) + TRANSFER_PENALTY_SEC,
-            "TRANSFER", "TIMETABLE" if w is not None else "ESTIMATED")
+        if gtx_lk in (a, b):
+            # 대심도라 좌표로는 못 잡는다. 보수적인 상수를 쓴다.
+            sec = GTX_A["transfer_walk_sec"] + wait_sec(b) + TRANSFER_PENALTY_SEC
+            put((nm, a), (nm, b), sec, "TRANSFER", "GTX")
+        else:
+            put((nm, a), (nm, b),
+                walk_sec(w, km) + wait_sec(b) + TRANSFER_PENALTY_SEC,
+                "TRANSFER", "TIMETABLE" if w is not None else "ESTIMATED")
         n_transfer += 1
     for lka, na, lkb, nb, w in MANUAL_TRANSFERS:
         put((na, lka), (nb, lkb), w + TRANSFER_PENALTY_SEC, "TRANSFER", "MANUAL")

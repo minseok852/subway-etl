@@ -29,7 +29,7 @@ from pathlib import Path
 import pandas as pd
 
 from etl.geo import max_spread_km
-from etl.manual_edges import MISSING_SECTIONS, SHARED_TRACK
+from etl.manual_edges import GTX_A, MISSING_SECTIONS, SHARED_TRACK
 from etl.normalize import norm_station
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -193,7 +193,8 @@ def build_nodes() -> pd.DataFrame:
     # - MISSING_SECTIONS: 연장·직결 구간 통째 누락
     extra = pd.DataFrame(
         [(s, e["line_key"]) for e in SHARED_TRACK for s in e["stations"]]
-        + [(s, e["line_key"]) for e in MISSING_SECTIONS for s in e["stations"]],
+        + [(s, e["line_key"]) for e in MISSING_SECTIONS for s in e["stations"]]
+        + [(s, GTX_A["line_key"]) for s in GTX_A["stations"]],
         columns=["station_name", "line_key"],
     )
     t2 = pd.concat([t2, extra]).drop_duplicates()
@@ -246,6 +247,14 @@ def main():
             nodes.loc[hit, ["lat", "lon"]] = src.iloc[0][["lat", "lon"]].values
             n_shared += 1
     print(f"선로 공유 좌표 복사    : {n_shared}개")
+
+    # GTX-A는 도시철도 표준데이터에 없어서 좌표와 역번호를 manual_edges에서 직접 넣는다.
+    for name, (code, lat, lon, _src) in GTX_A["stations"].items():
+        hit = (nodes["station_name"] == name) & (nodes["line_key"] == GTX_A["line_key"])
+        if not hit.any():
+            raise SystemExit(f"GTX-A 노드가 없다: {name}")
+        nodes.loc[hit, ["lat", "lon", "station_code"]] = [lat, lon, code]
+    print(f"GTX-A 좌표·역번호      : {len(GTX_A['stations'])}개")
 
     # 표준데이터에 없는 노드는 노선정보의 정거장 코드로 메운다 (2호선 신정지선 까치산 등).
     raw = pd.read_csv(OUT / "tier2_nodes_raw.csv", dtype={"code": str})

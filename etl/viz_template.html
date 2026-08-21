@@ -232,14 +232,15 @@ const LINE_COLOR = {
   "경의·중앙선":"#77C4A3","경춘선":"#0C8E72","수인분당선":"#F5A200","신분당선":"#D4003B",
   "인천국제공항선":"#0090D2","김포도시철도":"#AD8605","의정부":"#FDA600","서해선":"#8FC31F",
   "경강선":"#0F52BA","인천지하철 1호선":"#7CA8D5","인천지하철 2호선":"#ED8B00","자기부상철도":"#FFCD12",
-  "수도권 경량도시철도 에버라인":"#56AE4D","수도권 경량도시철도 우이신설선":"#B7C452","수도권 경량도시철도 신림선":"#6789CA"
+  "수도권 경량도시철도 에버라인":"#56AE4D","수도권 경량도시철도 우이신설선":"#B7C452","수도권 경량도시철도 신림선":"#6789CA",
+  "GTX-A":"#5D2E8C"
 };
 const SHORT = {
   "경의·중앙선":"경의중앙","수인분당선":"수인분당","인천국제공항선":"공항철도","김포도시철도":"김포골드",
   "의정부":"의정부경전철","인천지하철 1호선":"인천 1호선","인천지하철 2호선":"인천 2호선",
   "수도권 경량도시철도 에버라인":"에버라인","수도권 경량도시철도 우이신설선":"우이신설","수도권 경량도시철도 신림선":"신림선"
 };
-const SRC_NAME = {T:"시각표 실측",E:"좌표 기반 추정",M:"수동 보정",S:"선로 공유"};
+const SRC_NAME = {T:"시각표 실측",E:"좌표 기반 추정",M:"수동 보정",S:"선로 공유",G:"GTX-A (별도 운임)"};
 const N = DATA.nodes, E = DATA.edges;
 const nm=i=>N[i][0], lk=i=>N[i][1];
 const short=l=>SHORT[l]||(/^\d$/.test(l)?l+"호선":l);
@@ -319,7 +320,10 @@ let mode='line', iso=null, sel=null, showTr=true, showNd=true, showLb=false;
 const maxKm=Math.max(...E.filter(e=>e[3]==='R').map(e=>e[5]));
 
 function edgeColor(e){
-  if(mode==='src') return `var(--${ {T:'ok',E:'warn',M:'ink-dim',S:'ink-dim'}[e[4]] })`;
+  if(mode==='src'){
+    if(e[4]==='G') return LINE_COLOR['GTX-A'];
+    return `var(--${ {T:'ok',E:'warn',M:'ink-dim',S:'ink-dim'}[e[4]] })`;
+  }
   if(mode==='len'){
     if(e[3]!=='R') return 'var(--ink-faint)';
     const t=Math.min(e[5]/6,1);
@@ -485,7 +489,8 @@ function legend(){
   const L=document.getElementById('legend'),T=document.getElementById('leg-title');
   if(mode==='src'){T.textContent='범례 · 간선 출처';
     L.innerHTML=[['ok','시각표 실측'],['warn','좌표 기반 추정 (점선)'],['ink-dim','수동 · 선로 공유']]
-      .map(([c,t])=>`<div class="leg"><i style="border-color:var(--${c})"></i>${t}</div>`).join('')}
+      .map(([c,t])=>`<div class="leg"><i style="border-color:var(--${c})"></i>${t}</div>`).join('')
+      +`<div class="leg"><i style="border-color:${LINE_COLOR['GTX-A']}"></i>GTX-A (별도 운임)</div>`}
   else if(mode==='len'){T.textContent='범례 · 구간 직선거리';
     L.innerHTML=[0,1.5,3,4.5,6].map(v=>{const t=Math.min(v/6,1);
       return `<div class="leg"><i style="border-color:hsl(${(210-t*212).toFixed(0)} ${(38+t*48).toFixed(0)}% ${isDark()?58:48}%)"></i>${v===6?'6km 이상':v+' km'}</div>`}).join('')}
