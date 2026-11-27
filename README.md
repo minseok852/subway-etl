@@ -1,5 +1,7 @@
 # subway-etl
 
+A Python ETL pipeline that turns public transit data into a routing graph for the Seoul metropolitan area, including GTX-A. I built it independently as an undergraduate project to distinguish timetable-based travel times from estimates and validate the graph before exporting it to CSV and MySQL.
+
 **수도권 지하철을 그래프(노드 + 간선)로 만들어 주는 ETL 파이프라인이에요.**
 
 공공데이터 원본에서 출발해서, 검사를 전부 통과했을 때만 `seed.sql`을 내놓습니다.
